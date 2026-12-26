@@ -7,7 +7,9 @@ import pytest
 import allure
 from fake_api import app
 from api_client import CourierAPIClient
+from dotenv import load_dotenv
 
+load_dotenv()
 
 # --- Существующая фикстура (НЕ МЕНЯЕТСЯ) ---
 @pytest.fixture(scope="session")
@@ -25,13 +27,13 @@ def fake_server():
 
 # --- НОВЫЕ фикстуры для изоляции тестов ---
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="function")
 def client(fake_server):
     """Создаёт клиент для API."""
     base_url = "http://127.0.0.1:5001/api"
     token = "test_token_123"
-    return CourierAPIClient(base_url, token)
-
+    yield CourierAPIClient(base_url, token)
+ 
 
 @pytest.fixture
 def unique_courier_data():
@@ -65,4 +67,29 @@ def created_courier(client, unique_courier_data):
 
 # --- НОВЫЙ Allure-хук для автоматических вложений при падении ---
 
-...
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield                      # Даём pytest сформировать отчёт о тесте
+    report = outcome.get_result()        # и забираем этот отчёт
+
+    # Нас интересует только само выполнение теста (call) и только падение
+    if report.when != "call" or not report.failed:
+        return
+
+    # Достаём фикстуру client, которую использовал тест
+    client = item.funcargs.get("client")
+    if client is None:                   # Тест без клиента — прикладывать нечего
+        return
+
+    if client.last_request_body is not None:
+        allure.attach(
+            json.dumps(client.last_request_body, indent=2, ensure_ascii=False),
+            name="Запрос на момент падения (авто)",
+            attachment_type=allure.attachment_type.JSON,
+        )
+    if client.last_response is not None:
+        allure.attach(
+            f"Статус: {client.last_response.status_code}\n\n{client.last_response.text}",
+            name="Ответ на момент падения (авто)",
+            attachment_type=allure.attachment_type.TEXT,
+        ) 
